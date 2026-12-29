@@ -1,175 +1,111 @@
-"use strict";
-// Ubah nilai ini untuk tugas modifikasi. Tidak perlu npm atau proses build.
-const CONFIG = {
-  duration: 60,
-  speed: 430,
-  spawnEvery: 0.6,
-  meteorChance: 0.24,
-  starScore: 20,
-};
-const canvas = document.querySelector("#game"),
-  ctx = canvas.getContext("2d");
-const hud = {
-  score: document.querySelector("#score"),
-  lives: document.querySelector("#lives"),
-  time: document.querySelector("#time"),
-  status: document.querySelector("#status"),
-  start: document.querySelector("#start"),
-};
-const starImage = new Image();
-starImage.src = "./assets/star.svg";
-let running = false,
-  score = 0,
-  lives = 3,
-  elapsed = 0,
-  spawn = 0,
-  items = [],
-  player = 400,
-  last = 0,
-  keys = new Set();
-function startGame() {
-  running = true;
-  score = 0;
-  lives = 3;
-  elapsed = 0;
-  spawn = 0;
-  items = [];
-  player = 400;
-  keys.clear();
-  hud.status.textContent = "Permainan berlangsung. Tangkap bintang kuning!";
-  hud.start.textContent = "Mulai ulang";
-  updateHud();
+const VERSION = 'v1.1.0';
+const W = 1280, H = 720;
+const cv = document.getElementById('game'), ctx = cv.getContext('2d');
+const img = {};
+for (const n of ['Background','Ground','Bucket','BucketShadow','Star','Meteor','icon_star','icon_heart','icon_clock','icon_chevron_left','icon_chevron_right']) {
+  img[n] = new Image(); img[n].src = 'assets/' + n + '.png';
 }
-function updateHud() {
-  hud.score.textContent = "Skor " + score;
-  hud.lives.textContent = "Nyawa " + lives;
-  hud.time.textContent =
-    Math.max(0, Math.ceil(CONFIG.duration - elapsed)) + " detik";
+const INK = '#22252b', SOFT = '#6e7178', PAPER = '#f7f3ea';
+const keys = {}, touch = new Map();
+let state = 'ready', reason = '', score, lives, timeLeft, spawnTimer, items = [], px = W / 2;
+function reset() { score = 0; lives = 3; timeLeft = 60; spawnTimer = 0; items = []; px = W / 2; }
+function start() { reset(); state = 'play'; }
+function level() {
+  let lv = 1;
+  return lv;
 }
-function endGame() {
-  running = false;
-  keys.clear();
-  hud.status.textContent =
-    "Selesai! Skor akhir " + score + ". Tekan Mulai ulang untuk mencoba lagi.";
+function end(why) {
+  state = 'over'; reason = why;
 }
-function step(dt) {
-  if (!running) return;
-  elapsed += dt;
-  spawn += dt;
-  player +=
-    ((keys.has("right") ? 1 : 0) - (keys.has("left") ? 1 : 0)) *
-    CONFIG.speed *
-    dt;
-  player = Math.max(40, Math.min(760, player));
-  if (spawn >= CONFIG.spawnEvery) {
-    spawn = 0;
-    items.push({
-      x: 25 + Math.random() * 750,
-      y: -25,
-      meteor: Math.random() < CONFIG.meteorChance,
-      speed: 130 + elapsed * 2 + Math.random() * 65,
-    });
+function update(dt) {
+  if (state !== 'play') return;
+  let dir = 0;
+  const held = [...touch.values()];
+  if (keys.ArrowLeft || keys.KeyA || held.includes('L')) dir = -1;
+  if (keys.ArrowRight || keys.KeyD || held.includes('R')) dir = 1;
+  px = Math.max(86, Math.min(W - 86, px + dir * 684 * dt));
+  timeLeft -= dt; spawnTimer += dt;
+  const boost = 1 + (level() - 1) * 0.18;
+  if (spawnTimer >= 0.6 / boost) {
+    spawnTimer = 0;
+    const meteor = Math.random() < 0.24;
+    items.push({ meteor, x: 107 + Math.random() * 1066, y: -60, a: 0,
+      spin: meteor ? 0 : (Math.random() - 0.5) * 1.6 });
   }
-  for (let i = items.length - 1; i >= 0; i--) {
-    let a = items[i];
-    a.y += a.speed * dt;
-    if (a.y >= 374 && a.y <= 418 && Math.abs(a.x - player) < 51) {
-      if (a.meteor) lives--;
-      else score += CONFIG.starScore;
-      items.splice(i, 1);
-    } else if (a.y > 480) items.splice(i, 1);
+  for (const it of items) {
+    it.y += (it.meteor ? 338 : 310) * boost * dt; it.a += it.spin * dt;
+    const cy = it.y + (it.meteor ? 23 : 0), r = it.meteor ? 33 : 30;
+    const dx = Math.max(Math.abs(it.x - px) - 56, 0), dy = Math.max(Math.abs(cy - 615) - 18, 0);
+    if (dx * dx + dy * dy < r * r) {
+      it.done = true;
+      if (it.meteor) {
+        lives--;
+      } else {
+        score += 10;
+      }
+    }
   }
-  updateHud();
-  if (lives <= 0 || elapsed >= CONFIG.duration) endGame();
+  items = items.filter(it => !it.done && it.y < 800);
+  if (lives <= 0) end('Nyawa habis'); else if (timeLeft <= 0) end('Waktu habis');
 }
-function draw() {
-  ctx.clearRect(0, 0, 800, 450);
-  for (let i = 0; i < 45; i++) {
-    ctx.fillStyle = i % 3 ? "#24435f" : "#557188";
-    ctx.beginPath();
-    ctx.arc((i * 173) % 800, (i * 79) % 350, 1.2, 0, 7);
-    ctx.fill();
+function draw(n, x, y, w, h, a) {
+  ctx.save(); ctx.translate(x, y); if (a) ctx.rotate(a);
+  ctx.drawImage(img[n], -w / 2, -h / 2, w, h); ctx.restore();
+}
+function box(x, y, w, h, r, fill) {
+  ctx.fillStyle = fill; ctx.beginPath(); ctx.roundRect(x, y, w, h, r); ctx.fill();
+}
+function text(t, x, y, size, color, align = 'center', weight = 700) {
+  ctx.fillStyle = color; ctx.font = `${weight} ${size}px Poppins, sans-serif`;
+  ctx.textAlign = align; ctx.textBaseline = 'middle'; ctx.fillText(t, x, y);
+}
+function pill(x, w, icon, value) {
+  box(x, 26, w, 74, 37, '#fff');
+  draw(icon, x + 43, 63, 38, 38); text(value, x + w - 28, 65, 38, INK, 'right');
+}
+function render() {
+  ctx.drawImage(img.Background, 0, 0, W, H);
+  for (const it of items) draw(it.meteor ? 'Meteor' : 'Star', it.x, it.y, it.meteor ? 81 : 92, it.meteor ? 127 : 92, it.a);
+  ctx.drawImage(img.Ground, 0, 648, W, 72);
+  draw('BucketShadow', px, 685, 173, 36); draw('Bucket', px, 637, 138, 86);
+  pill(29, 198, 'icon_star', score); pill(557, 166, 'icon_heart', Math.max(0, lives));
+  pill(1065, 186, 'icon_clock', Math.ceil(Math.max(0, timeLeft)));
+  for (const [x, icon] of [[29, 'icon_chevron_left'], [1129, 'icon_chevron_right']]) {
+    box(x, 569, 122, 122, 30, '#fff'); draw(icon, x + 61, 630, 54, 54);
   }
-  ctx.fillStyle = "#132e47";
-  ctx.fillRect(0, 420, 800, 30);
-  for (const a of items) {
-    if (a.meteor) {
-      ctx.fillStyle = "#f07865";
-      ctx.beginPath();
-      ctx.arc(a.x, a.y, 17, 0, 7);
-      ctx.fill();
-      ctx.fillStyle = "#833f43";
-      ctx.beginPath();
-      ctx.arc(a.x - 5, a.y - 3, 4, 0, 7);
-      ctx.fill();
-    } else if (starImage.complete && starImage.naturalWidth)
-      ctx.drawImage(starImage, a.x - 20, a.y - 20, 40, 40);
-  }
-  ctx.fillStyle = "#61e1dd";
-  ctx.beginPath();
-  ctx.moveTo(player - 42, 390);
-  ctx.lineTo(player + 42, 390);
-  ctx.lineTo(player + 29, 415);
-  ctx.lineTo(player - 29, 415);
-  ctx.closePath();
-  ctx.fill();
-  ctx.strokeStyle = "#c3ffff";
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.moveTo(player - 44, 388);
-  ctx.lineTo(player + 44, 388);
-  ctx.stroke();
-  if (!running) {
-    ctx.fillStyle = "#081321c9";
-    ctx.fillRect(160, 148, 480, 128);
-    ctx.textAlign = "center";
-    ctx.fillStyle = "#f7c35e";
-    ctx.font = "bold 30px system-ui";
-    ctx.fillText(
-      elapsed ? "Permainan selesai" : "Siap menangkap bintang?",
-      400,
-      197,
-    );
-    ctx.fillStyle = "#e6f3ff";
-    ctx.font = "18px system-ui";
-    ctx.fillText(
-      elapsed ? "Skor akhir: " + score : "Klik Mulai permainan",
-      400,
-      235,
-    );
+  text(VERSION, W / 2, 704, 18, SOFT);
+  if (state !== 'play') {
+    box(288, 118, 704, 464, 36, '#fff');
+    draw('icon_star', W / 2, 200, 76, 76);
+    let title = 'Star Catcher – Ferdi', line = 'Tangkap bintang, hindari meteor.', line2 = 'Geser dengan A / D atau tombol layar.', label = 'Mulai';
+    if (state === 'over') { title = reason; line = 'Skor akhir: ' + score; line2 = 'Tekan tombol untuk bermain lagi.'; label = 'Main lagi'; }
+    if (state === 'pause') { title = 'Dijeda'; line = 'Skor sementara: ' + score; line2 = 'Tekan P untuk lanjut.'; label = 'Lanjut'; }
+    text(title, W / 2, 290, 58, INK);
+    text(line, W / 2, 364, 28, SOFT, 'center', 500); text(line2, W / 2, 406, 28, SOFT, 'center', 500);
+    box(488, 466, 304, 84, 42, INK); text(label, W / 2, 510, 34, PAPER);
   }
 }
-function frame(now) {
-  let dt = Math.min((now - last) / 1000 || 0, 0.035);
-  last = now;
-  step(dt);
-  draw();
-  requestAnimationFrame(frame);
+function press() {
+  if (state !== 'play') start();
 }
-window.addEventListener("keydown", (e) => {
-  if (["ArrowLeft", "ArrowRight", "a", "A", "d", "D", "Enter"].includes(e.key))
-    e.preventDefault();
-  if (e.key === "Enter") {
-    if (!e.repeat) startGame();
-    return;
-  }
-  if (["ArrowLeft", "a", "A"].includes(e.key)) keys.add("left");
-  if (["ArrowRight", "d", "D"].includes(e.key)) keys.add("right");
+addEventListener('keydown', e => {
+  if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
+  keys[e.code] = true;
+  if ((e.code === 'Enter' || e.code === 'NumpadEnter') && !e.repeat) press();
 });
-window.addEventListener("keyup", (e) => {
-  if (["ArrowLeft", "a", "A"].includes(e.key)) keys.delete("left");
-  if (["ArrowRight", "d", "D"].includes(e.key)) keys.delete("right");
+addEventListener('keyup', e => { keys[e.code] = false; });
+addEventListener('blur', () => { for (const k in keys) keys[k] = false; touch.clear(); });
+cv.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  const r = cv.getBoundingClientRect();
+  const x = (e.clientX - r.left) * W / r.width, y = (e.clientY - r.top) * H / r.height;
+  if (state !== 'play') { if (x > 488 && x < 792 && y > 466 && y < 550) press(); return; }
+  touch.set(e.pointerId, x < W / 2 ? 'L' : 'R');
 });
-window.addEventListener("blur", () => keys.clear());
-for (const side of ["left", "right"]) {
-  const b = document.querySelector("#" + side);
-  b.addEventListener("pointerdown", (e) => {
-    e.preventDefault();
-    b.setPointerCapture(e.pointerId);
-    keys.add(side);
-  });
-  for (const event of ["pointerup", "pointercancel", "lostpointercapture"])
-    b.addEventListener(event, () => keys.delete(side));
-}
-hud.start.onclick = startGame;
-requestAnimationFrame(frame);
+for (const ev of ['pointerup', 'pointercancel']) addEventListener(ev, e => touch.delete(e.pointerId));
+reset();
+let last = performance.now();
+requestAnimationFrame(function loop(now) {
+  update(Math.min(0.05, (now - last) / 1000)); last = now;
+  render(); requestAnimationFrame(loop);
+});
